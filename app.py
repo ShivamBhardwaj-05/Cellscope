@@ -21,7 +21,6 @@ if "dataset_name" not in st.session_state:
 
 FREE_CELL_LIMIT = 5000
 
-# Helper function to safely extract single-gene expression values
 def get_gene_values(adata_obj, gene_name):
     source = adata_obj.raw if (adata_obj.raw is not None and gene_name in adata_obj.raw.var_names) else adata_obj
     vals = source[:, gene_name].X
@@ -42,8 +41,50 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("🔑 Pro / 24-Hr Pass")
-    access_key = st.text_input("Enter Access Key (unlocks >5,000 cells & 300-DPI exports):", type="password")
+    access_key = st.text_input("Enter Access Key (unlocks >5,000 cells & 300/600 DPI):", type="password")
     is_pro = (access_key == "DEMO-PRO-2027")
+
+    st.markdown("---")
+    st.subheader("🎨 Plot & Export Settings")
+    journal_theme = st.checkbox("📄 Journal White Background (For Papers)", value=True)
+
+    if is_pro:
+        quality_choice = st.selectbox(
+            "Select Export Quality & Pixels:",
+            [
+                "Journal Standard — 300 DPI (4200×3000 PNG)",
+                "Poster Ultra-Sharp — 600 DPI (5600×4000 PNG)",
+                "Presentation HD — 150 DPI (2400×1700 PNG)",
+                "Infinite Vector — Editable (.SVG)"
+            ]
+        )
+    else:
+        quality_choice = "Free Standard — 96 DPI (1500×1050 PNG)"
+        st.selectbox("Export Quality (Upgrade for 300/600 DPI & SVG):", [quality_choice], disabled=True)
+
+# Map selected preset to exact pixel dimensions & format
+if "600 DPI" in quality_choice:
+    exp_fmt, exp_w, exp_h, exp_scale = "png", 1400, 1000, 4
+elif "300 DPI" in quality_choice:
+    exp_fmt, exp_w, exp_h, exp_scale = "png", 1400, 1000, 3
+elif "150 DPI" in quality_choice:
+    exp_fmt, exp_w, exp_h, exp_scale = "png", 1200, 850, 2
+elif "SVG" in quality_choice:
+    exp_fmt, exp_w, exp_h, exp_scale = "svg", 1400, 1000, 1
+else:
+    exp_fmt, exp_w, exp_h, exp_scale = "png", 1000, 700, 1.5
+
+plot_config = {
+    "toImageButtonOptions": {
+        "format": exp_fmt,
+        "filename": "cellscope_pro_figure" if is_pro else "cellscope_free_preview",
+        "height": exp_h,
+        "width": exp_w,
+        "scale": exp_scale
+    },
+    "displaylogo": False
+}
+chart_template = "plotly_white" if journal_theme else None
 
 if uploaded_file is not None:
     with st.spinner("Reading uploaded dataset..."):
@@ -78,14 +119,13 @@ else:
     if n_cells > FREE_CELL_LIMIT and not is_pro:
         st.warning(f"🔒 Your dataset contains **{n_cells:,} cells**, exceeding the Free Tier limit ({FREE_CELL_LIMIT:,} cells).")
         st.markdown(
-            "**Unlock Unlimited Cells & Unwatermarked 300-DPI Exports:**\n"
+            "**Unlock Unlimited Cells & 300/600-DPI Publication Exports:**\n"
             "- ⚡ **24-Hour Day Pass ($9)** — Full access for 24 hours.\n"
             "- 🚀 **Pro Plan ($19/mo or $149/yr)** — Unlimited analyses all year."
         )
     else:
         st.success(f"✅ Active Dataset: **{st.session_state.dataset_name}**")
 
-        # Auto-compute UMAP & Clustering if user uploaded a raw matrix without UMAP
         if "X_umap" not in adata.obsm:
             with st.spinner("Computing PCA, Neighbors, and UMAP coordinates..."):
                 sc.pp.normalize_total(adata, target_sum=1e4)
@@ -94,7 +134,6 @@ else:
                 sc.pp.neighbors(adata)
                 sc.tl.umap(adata)
 
-        # Pick best available cluster column
         cat_cols = [c for c in adata.obs.columns if adata.obs[c].dtype.name in ["category", "object"] or adata.obs[c].nunique() < 25]
         default_cluster = "louvain" if "louvain" in cat_cols else (cat_cols[0] if cat_cols else None)
 
@@ -104,38 +143,27 @@ else:
         col3.metric("Detected Clusters", adata.obs[default_cluster].nunique() if default_cluster else 1)
 
         st.markdown("---")
+        st.caption(f"📸 **Active Camera Export:** `{quality_choice}` — Tap the camera icon at the top-right of any chart to download.")
 
-        # --- LAYER 3: INTERACTIVE VISUAL EXPLORER ---
         tab1, tab2, tab3 = st.tabs(["🗺️ UMAP Clusters", "🧬 Gene Expression Explorer", "📋 Cell Metadata"])
 
         umap_df = pd.DataFrame(adata.obsm["X_umap"][:, :2], columns=["UMAP_1", "UMAP_2"], index=adata.obs_names)
-        if default_cluster:
-            umap_df["Cluster"] = adata.obs[default_cluster].astype(str).values
-        else:
-            umap_df["Cluster"] = "All Cells"
+        umap_df["Cluster"] = adata.obs[default_cluster].astype(str).values if default_cluster else "All Cells"
 
         with tab1:
             st.subheader("Interactive UMAP Cell Clusters")
             fig_cluster = px.scatter(
                 umap_df, x="UMAP_1", y="UMAP_2", color="Cluster",
                 title=f"Cell Clusters ({st.session_state.dataset_name})",
-                opacity=0.8, height=520
+                template=chart_template, opacity=0.85, height=520
             )
             fig_cluster.update_traces(marker=dict(size=5))
-            st.plotly_chart(fig_cluster, use_container_width=True)
-
-            # High-Res PNG Export
-            try:
-                img_bytes = fig_cluster.to_image(format="png", width=1200, height=900, scale=2 if is_pro else 1)
-                btn_label = "📥 Download 300-DPI Publication PNG" if is_pro else "📥 Download Standard PNG (Free Tier)"
-                st.download_button(btn_label, data=img_bytes, file_name="umap_clusters.png", mime="image/png")
-            except Exception:
-                st.caption("💡 Tip: Tap the camera icon at the top-right of the chart to save PNG directly.")
+            st.plotly_chart(fig_cluster, use_container_width=True, config=plot_config)
 
         with tab2:
             st.subheader("Search Any Immune or Neural Marker Gene")
             all_genes = list(adata.raw.var_names) if adata.raw is not None else list(adata.var_names)
-            default_idx = all_genes.index("CD8A") if "CD8A" in all_genes else 0
+            default_idx = all_genes.index("NKG7") if "NKG7" in all_genes else 0
             selected_gene = st.selectbox("Type or select a gene (e.g., CD3D, CD8A, MS4A1, NKG7, LYZ):", all_genes, index=default_idx)
 
             if selected_gene:
@@ -145,17 +173,18 @@ else:
                     umap_df, x="UMAP_1", y="UMAP_2", color=selected_gene,
                     color_continuous_scale="Viridis",
                     title=f"{selected_gene} Expression Across Single Cells",
-                    height=500
+                    template=chart_template, height=500
                 )
                 fig_gene.update_traces(marker=dict(size=5))
-                st.plotly_chart(fig_gene, use_container_width=True)
+                st.plotly_chart(fig_gene, use_container_width=True, config=plot_config)
 
                 st.subheader(f"🎻 {selected_gene} Expression by Cell Type (Violin Plot)")
                 fig_violin = px.violin(
                     umap_df, x="Cluster", y=selected_gene, color="Cluster",
-                    box=True, points=False, height=450
+                    box=True, points=False, template=chart_template, height=480
                 )
-                st.plotly_chart(fig_violin, use_container_width=True)
+                fig_violin.update_layout(xaxis_tickangle=-35)
+                st.plotly_chart(fig_violin, use_container_width=True, config=plot_config)
 
         with tab3:
             st.subheader("📋 Cell Metadata Preview (First 20 Cells)")
