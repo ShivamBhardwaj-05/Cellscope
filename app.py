@@ -43,6 +43,7 @@ def style_figure(fig, is_pro_user, template_name):
         )
     return fig
 
+
 # --- SIDEBAR CONTROLS ---
 with st.sidebar:
     st.header("📂 1. Load Dataset")
