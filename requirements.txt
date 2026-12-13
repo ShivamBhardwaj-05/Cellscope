@@ -3,3 +3,6 @@ pandas
 scanpy
 plotly
 anndata
+scipy
+kaleido==0.2.1
+
