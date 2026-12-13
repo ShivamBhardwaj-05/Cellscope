@@ -11,7 +11,7 @@ from scipy.sparse import issparse
 # ==========================================
 # 1. CENTRAL BRAND CONFIG (Change name here anytime!)
 # ==========================================
-APP_NAME = "ImmunoCellScope"
+APP_NAME = "Immuno-CellScope"
 FREE_CELL_LIMIT = 5000
 
 st.set_page_config(page_title=f"{APP_NAME} | Single-Cell Explorer", page_icon="🧬", layout="wide")
@@ -33,13 +33,13 @@ def get_gene_values(adata_obj, gene_name):
     return np.asarray(vals).flatten()
 
 def style_figure(fig, is_pro_user, template_name):
-    fig.update_layout(template=template_name)
-    if not is_pro_user:
+   fig.update_layout(template=template_name, margin=dict(b=70))
+   if not is_pro_user:
         fig.add_annotation(
-            text=f"Generated with {APP_NAME} (Free Preview) • Upgrade for 300-DPI & No Watermark",
-            xref="paper", yref="paper", x=0.99, y=0.01,
-            showarrow=False, font=dict(size=10, color="rgba(120,120,120,0.75)"),
-            xanchor="right", yanchor="bottom"
+            text=f"Generated with {APP_NAME}",
+            xref="paper", yref="paper", x=1.0, y=-0.13,
+            showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.8)"),
+            xanchor="right", yanchor="top"
         )
     return fig
 
