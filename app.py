@@ -33,8 +33,8 @@ def get_gene_values(adata_obj, gene_name):
     return np.asarray(vals).flatten()
 
 def style_figure(fig, is_pro_user, template_name):
-   fig.update_layout(template=template_name, margin=dict(b=70))
-   if not is_pro_user:
+    fig.update_layout(template=template_name, margin=dict(b=70))
+    if not is_pro_user:
         fig.add_annotation(
             text=f"Generated with {APP_NAME}",
             xref="paper", yref="paper", x=1.0, y=-0.13,
@@ -42,6 +42,7 @@ def style_figure(fig, is_pro_user, template_name):
             xanchor="right", yanchor="top"
         )
     return fig
+
 
 
 # --- SIDEBAR CONTROLS ---
