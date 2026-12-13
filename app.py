@@ -33,11 +33,11 @@ def get_gene_values(adata_obj, gene_name):
     return np.asarray(vals).flatten()
 
 def style_figure(fig, is_pro_user, template_name):
-    fig.update_layout(template=template_name, margin=dict(b=70))
+    fig.update_layout(template=template_name, margin=dict(b=90))
     if not is_pro_user:
         fig.add_annotation(
             text=f"Generated with {APP_NAME}",
-            xref="paper", yref="paper", x=1.0, y=-0.13,
+            xref="paper", yref="paper", x=1.0, y=-0.11,
             showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.8)"),
             xanchor="right", yanchor="top"
         )
