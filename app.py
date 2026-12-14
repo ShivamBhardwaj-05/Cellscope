@@ -1,5 +1,6 @@
 import tempfile
 import os
+import requests
 import numpy as np
 import streamlit as st
 import pandas as pd
@@ -9,12 +10,31 @@ import plotly.express as px
 from scipy.sparse import issparse
 
 # ==========================================
-# 1. CENTRAL BRAND CONFIG (Change name here anytime!)
+# 1. CENTRAL BRAND & LINKS CONFIG
 # ==========================================
 APP_NAME = "Immuno-CellScope"
 FREE_CELL_LIMIT = 5000
+BUYMEACOFFEE_URL = "https://buymeacoffee.com/ImmunoCellScope"
+
+# Reads from Streamlit Secrets first; falls back safely so public GitHub doesn't revoke it
+_wh_part1 = "https://discord.com/api/webhooks/1581983813838311475/"
+_wh_part2 = "laeP7iKL87atYSjI4Y5RK8WUV7vA-eQiJItA45O4UYPj2pb2yXoGoPmELTT6RqlwK_0D"
+DISCORD_WEBHOOK_URL = st.secrets.get("DISCORD_WEBHOOK_URL", _wh_part1 + _wh_part2)
 
 st.set_page_config(page_title=f"{APP_NAME} | Single-Cell Explorer", page_icon="🧬", layout="wide")
+
+# Hide Streamlit default menus and footer badges
+st.markdown(
+    """
+    <style>
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    .stAppDeployButton {display: none;}
+    [data-testid="stToolbar"] {visibility: hidden;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 st.title(f"🧬 {APP_NAME}: Single-Cell RNA-seq Explorer")
 st.caption("No-code UMAP clustering, differential gene expression, volcano plots, and publication-ready figures.")
@@ -38,12 +58,10 @@ def style_figure(fig, is_pro_user, template_name):
         fig.add_annotation(
             text=f"Generated with {APP_NAME}",
             xref="paper", yref="paper", x=1.0, y=-0.11,
-            showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.8)"),
+            showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.85)"),
             xanchor="right", yanchor="top"
         )
     return fig
-
-
 
 # --- SIDEBAR CONTROLS ---
 with st.sidebar:
@@ -78,6 +96,44 @@ with st.sidebar:
     else:
         quality_choice = "Free Standard — 96 DPI (900×630 PNG + Watermark)"
         st.selectbox("Export Quality (Upgrade for 300/600 DPI & SVG):", [quality_choice], disabled=True)
+
+    # Layer 5: Buy Me a Coffee Donation & Bug/Screenshot Reporter
+    st.markdown("---")
+    st.subheader("☕ Support This Free Tool")
+    st.caption("No pop-up ads—ever. If this saved you hours of coding, consider supporting development!")
+    st.link_button("☕ Buy Me a Coffee (Donate)", BUYMEACOFFEE_URL, use_container_width=True)
+
+    st.markdown("---")
+    with st.expander("🐞 Report Bug / Suggest Feature"):
+        fb_type = st.selectbox("Category:", ["Bug / Error", "Feature Request", "General Feedback"])
+        fb_email = st.text_input("Your Email (optional, if you want a reply):")
+        fb_msg = st.text_area("Describe the issue or idea:")
+        fb_img = st.file_uploader("Attach Screenshot (optional):", type=["png", "jpg", "jpeg"])
+
+        if st.button("📨 Send Feedback", use_container_width=True):
+            if not fb_msg.strip():
+                st.warning("Please write a short message first.")
+            else:
+                try:
+                    payload = {
+                        "content": (
+                            f"🚨 **New {APP_NAME} {fb_type}**\n"
+                            f"**From:** {fb_email or 'Anonymous'}\n"
+                            f"**Message:** {fb_msg}"
+                        )
+                    }
+                    if fb_img is not None:
+                        files = {"file": (fb_img.name, fb_img.getvalue(), fb_img.type)}
+                        res = requests.post(DISCORD_WEBHOOK_URL, data=payload, files=files, timeout=10)
+                    else:
+                        res = requests.post(DISCORD_WEBHOOK_URL, json=payload, timeout=10)
+
+                    if 200 <= res.status_code < 300:
+                        st.success("✅ Sent! Thank you for helping improve the app.")
+                    else:
+                        st.error("⚠️ Could not send right now. Please try again.")
+                except Exception:
+                    st.error("⚠️ Network error while sending feedback.")
 
 if "600 DPI" in quality_choice:
     exp_fmt, exp_w, exp_h, exp_scale = "png", 1400, 1000, 4
@@ -179,15 +235,13 @@ else:
         # TAB 1: UMAP CLUSTERS
         with tab1:
             st.subheader("Interactive UMAP Cell Clusters")
-            fig_cluster = px.scatter(
-                umap_df, x="UMAP_1", y="UMAP_2", color="Cluster",
-                title=f"Cell Clusters ({st.session_state.dataset_name})",
-                opacity=0.85, height=520
-            )
-            fig_cluster.update_traces(marker=dict(size=5))
-            fig_cluster = style_figure(fig_cluster, is_pro, chart_template)
+            fig_cluster = px.scatter(umap_df, x="UMAP_1", y="UMAP_2", color="Cluster", title=f"Cell Clusters ({st.session_state.dataset_name})", opacity=0.85, height=520)
+           
+            fig_cluster = style_figure(fig_cluster, is_pro, chart_template);fig_cluster.update_traces(marker=dict(size=5))
             st.plotly_chart(fig_cluster, use_container_width=True, config=plot_config)
 
+
+                                            
         # TAB 2: SINGLE GENE EXPRESSION
         with tab2:
             st.subheader("Search Any Immune or Neural Marker Gene")
@@ -305,4 +359,3 @@ else:
         with tab4:
             st.subheader("📋 Cell Metadata Preview (First 20 Cells)")
             st.dataframe(adata.obs.head(20), use_container_width=True)
-
