@@ -30,7 +30,6 @@ st.markdown(
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
     .stAppDeployButton {display: none;}
-    [data-testid="stToolbar"] {visibility: hidden;}
     </style>
     """,
     unsafe_allow_html=True,
