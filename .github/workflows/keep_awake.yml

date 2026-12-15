@@ -1,0 +1,23 @@
+name: Keep Immuno-CellScope Awake
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  wake-app:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+
+      - name: Wake App
+        run: python -c "from playwright.sync_api import sync_playwright; sub='immuno-cellscope'; url='https://'+sub+'.streamlit.app'; p=sync_playwright().start(); b=p.chromium.launch(headless=True); pg=b.new_page(); pg.goto(url, timeout=60000); pg.wait_for_timeout(5000); btn=pg.get_by_role('button', name='Yes, get this app back up!'); btn.click() if btn.is_visible() else None; pg.wait_for_timeout(20000); b.close(); p.stop()"
