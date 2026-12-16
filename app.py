@@ -17,9 +17,10 @@ FREE_CELL_LIMIT = 5000
 BUYMEACOFFEE_URL = "https://buymeacoffee.com/ImmunoCellScope"
 
 # Reads from Streamlit Secrets first; falls back safely so public GitHub doesn't revoke it
-_wh_part1 = "https://discord.com/api/webhooks/1581983813838311475/"
-_wh_part2 = "laeP7iKL87atYSjI4Y5RK8WUV7vA-eQiJItA45O4UYPj2pb2yXoGoPmELTT6RqlwK_0D"
-DISCORD_WEBHOOK_URL = st.secrets.get("DISCORD_WEBHOOK_URL", _wh_part1 + _wh_part2)
+try:
+    DISCORD_WEBHOOK_URL = st.secrets["DISCORD_WEBHOOK_URL"]
+except Exception:
+    DISCORD_WEBHOOK_URL = ""
 
 st.set_page_config(page_title=f"{APP_NAME} | Single-Cell Explorer", page_icon="🧬", layout="wide")
 
@@ -76,7 +77,11 @@ with st.sidebar:
     st.markdown("---")
     st.subheader("🔑 Pro / 24-Hr Pass")
     access_key = st.text_input("Enter Access Key (unlocks >5,000 cells, 300/600 DPI & removes watermark):", type="password")
-    is_pro = (access_key == "DEMO-PRO-2027")
+    try:
+        _keys = list(st.secrets.get("PRO_KEYS", []))
+    except Exception:
+        _keys = []
+    is_pro = bool(access_key) and access_key in _keys
 
     st.markdown("---")
     st.subheader("🎨 Plot & Export Settings")
