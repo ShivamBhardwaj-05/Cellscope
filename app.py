@@ -52,12 +52,13 @@ def get_gene_values(adata_obj, gene_name):
         return vals.toarray().flatten()
     return np.asarray(vals).flatten()
 
-def style_figure(fig, is_pro_user, template_name):
-    fig.update_layout(template=template_name, margin=dict(b=90))
+def style_figure(fig, is_pro_user, template_name, wm_shift=-70, bottom=100):
+            fig.update_layout(template=template_name, margin=dict(b=bottom))
     if not is_pro_user:
         fig.add_annotation(
             text=f"Generated with {APP_NAME}",
-            xref="paper", yref="paper", x=1.0, y=-0.11,
+            xref="paper", yref="paper", x=1.0, y=0,
+            yshift=wm_shift,
             showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.85)"),
             xanchor="right", yanchor="top"
         )
@@ -281,11 +282,11 @@ else:
 
                 st.subheader(f"🎻 {selected_gene} Expression by Cell Type (Violin Plot)")
                 fig_violin = px.violin(
-                    umap_df, x="Cluster", y=selected_gene, color="Cluster",
-                    box=True, points=False, height=480
+                        umap_df, x="Cluster", y=selected_gene, color="Cluster",
+                    box=True, points=False, height=520
                 )
-                fig_violin.update_layout(xaxis_tickangle=-35)
-                fig_violin = style_figure(fig_violin, is_pro, chart_template)
+                
+                fig_violin = style_figure(fig_violin, is_pro, chart_template, wm_shift=-135, bottom=170); fig_violin.update_traces(spanmode="hard"); fig_violin.update_yaxes(rangemode="tozero"); fig_violin.update_layout(xaxis_tickangle=-35)
                 st.plotly_chart(fig_violin, use_container_width=True, config=plot_config)
 
         # TAB 3: DIFFERENTIAL EXPRESSION & VOLCANO PLOT
