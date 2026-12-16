@@ -76,12 +76,25 @@ with st.sidebar:
 
     st.markdown("---")
     st.subheader("🔑 Pro / 24-Hr Pass")
-    access_key = st.text_input("Enter Access Key (unlocks >5,000 cells, 300/600 DPI & removes watermark):", type="password")
+    if "is_pro" not in st.session_state:
+        st.session_state.is_pro = False
+
+    access_key = st.text_input("Enter Access Key:", type="password")
     try:
         _keys = list(st.secrets.get("PRO_KEYS", []))
     except Exception:
         _keys = []
-    is_pro = bool(access_key) and access_key in _keys
+
+    if st.button("🔓 Unlock Pro", use_container_width=True):
+        if access_key and access_key in _keys:
+            st.session_state.is_pro = True
+        else:
+            st.session_state.is_pro = False
+            st.error("❌ Invalid key. Please try again.")
+
+    is_pro = st.session_state.is_pro
+    if is_pro:
+        st.success("✅ Pro unlocked: unlimited cells, high-res exports, no watermark.")
 
     st.markdown("---")
     st.subheader("🎨 Plot & Export Settings")
