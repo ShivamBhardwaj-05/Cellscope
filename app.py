@@ -469,4 +469,4 @@ with tab3:
                 "Not significant": "rgba(160, 160, 160, 0.45)",
             }
             fig_volcano = px.scatter(
-                plot, x="lfc_plot", y="neg_log10_padj", color)
+                plot, x="lfc_plot", y="neg_log10_padj"), color
