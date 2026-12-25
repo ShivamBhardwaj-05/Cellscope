@@ -13,7 +13,7 @@ import cellscope_core as core
 
 def style_figure(fig, ctx, wm_shift=-70, bottom=100):
     """Apply the theme and (for free users) a watermark below the plot."""
-    fig.update_layout(template=ctx.template, margin=dict(b=bottom))
+    fig.update_layout(template=ctx.template, margin=dict(b=bottom, r=40))
     if not ctx.is_pro:
         fig.add_annotation(
             text=f"Generated with {ctx.app_name}",
@@ -102,6 +102,11 @@ def render_de(adata, group_col, dataset_name, ctx):
                  "Removes unreliable extreme fold-changes.",
         )
 
+    n_labels = st.slider(
+        "Genes to label on each side:", 0, 10, 5,
+        help="Labels are only drawn where they will not overlap. Tap any dot to see its gene name.",
+    )
+
     if st.button("🚀 Run Differential Expression Analysis", type="primary"):
         with st.spinner(f"Running Wilcoxon rank-sum test for {target_group}..."):
             try:
@@ -136,7 +141,7 @@ def render_de(adata, group_col, dataset_name, ctx):
     if plot.empty:
         st.warning("No genes pass the filters. Try lowering 'Min. % cells expressing'.")
     else:
-        _draw_volcano(plot, res, fc_thresh, pval_thresh, ctx)
+        _draw_volcano(plot, res, fc_thresh, pval_thresh, n_labels, ctx)
         _draw_top_table(plot, res)
 
     export = table[["names", "logfoldchanges", "pvals", "pvals_adj", "scores",
@@ -155,30 +160,84 @@ def render_de(adata, group_col, dataset_name, ctx):
     )
 
 
-def _stagger_labels(fig):
-    """Give neighbouring gene labels different positions so they do not sit on top of each other."""
-    slots = ["top center", "bottom center", "middle right", "middle left", "top right", "bottom left"]
+# Label placement. Each gene label is modelled as a box of real pixel size, and a label is only kept if
+# it overlaps nothing at ANY plot width from a small phone (240 px) to a wide monitor (1400 px).
+# Text width is deliberately over-estimated (8 px per character) to allow for different fonts.
+_CHAR_PX, _LABEL_H, _GAP = 8.0, 15.0, 5.0
+_PLOT_H0 = 330.0
+_WIDTHS = (240, 290, 350, 420, 500, 600, 720, 860, 1020, 1200, 1400)
+_SLOTS = ["top center", "bottom center", "middle right", "middle left", "top right", "bottom left"]
 
+
+def _label_box(slot, x, y, text):
+    w, h, g = _CHAR_PX * len(text) + 4.0, _LABEL_H, _GAP
+    if slot == "top center":
+        return (x - w / 2, y + g, x + w / 2, y + g + h)
+    if slot == "bottom center":
+        return (x - w / 2, y - g - h, x + w / 2, y - g)
+    if slot == "middle right":
+        return (x + g, y - h / 2, x + g + w, y + h / 2)
+    if slot == "middle left":
+        return (x - g - w, y - h / 2, x - g, y + h / 2)
+    if slot == "top right":
+        return (x + g, y + g, x + g + w, y + g + h)
+    return (x - g - w, y - g - h, x - g, y - g)  # bottom left
+
+
+def _overlap(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _place_labels(ranked_frames, n_each, lim, ytop):
+    """Return {gene: textposition} for up to n_each genes per frame, with no overlapping labels."""
+    boxes = {w: [] for w in _WIDTHS}
+    dots = {w: [] for w in _WIDTHS}
+    chosen = {}
+    for ranked in ranked_frames:
+        count = 0
+        for _, row in ranked.head(60).iterrows():
+            if count >= n_each:
+                break
+            name = str(row["names"])
+            y = row["neg_log10_padj"] / ytop * _PLOT_H0
+            xs = {w: (row["lfc_plot"] + lim) / (2 * lim) * w for w in _WIDTHS}
+            for slot in _SLOTS:
+                ok = True
+                for w in _WIDTHS:
+                    box = _label_box(slot, xs[w], y, name)
+                    dot = (xs[w] - 4, y - 4, xs[w] + 4, y + 4)
+                    outside = box[0] < -30 or box[2] > w + 30 or box[3] > _PLOT_H0 + 20 or box[1] < -2
+                    if outside or any(_overlap(box, b) for b in boxes[w]) or any(_overlap(box, d) for d in dots[w]) \
+                            or any(_overlap(dot, b) for b in boxes[w]):
+                        ok = False
+                        break
+                if ok:
+                    for w in _WIDTHS:
+                        boxes[w].append(_label_box(slot, xs[w], y, name))
+                        dots[w].append((xs[w] - 4, y - 4, xs[w] + 4, y + 4))
+                    chosen[name] = slot
+                    count += 1
+                    break
+    return chosen
+
+
+def _apply_label_positions(fig, slots_by_gene):
     def _apply(trace):
         texts = list(trace.text) if trace.text is not None else []
-        positions, k = [], 0
-        for t in texts:
-            if t:
-                positions.append(slots[k % len(slots)])
-                k += 1
-            else:
-                positions.append("top center")
-        trace.update(textposition=positions)
+        trace.update(textposition=[slots_by_gene.get(t, "top center") if t else "top center" for t in texts])
 
     fig.for_each_trace(_apply)
 
 
-def _draw_volcano(plot, res, fc_thresh, pval_thresh, ctx):
+def _draw_volcano(plot, res, fc_thresh, pval_thresh, n_labels, ctx):
     plot["label"] = ""
-    up_top = plot[plot["Regulation"] == "Upregulated"].nlargest(5, "scores").index
-    down_top = plot[plot["Regulation"] == "Downregulated"].nsmallest(5, "scores").index
-    labelled = up_top.append(down_top)
-    plot.loc[labelled, "label"] = plot.loc[labelled, "names"]
+    lim = max(2.0, float(plot["lfc_plot"].abs().max()) * 1.1)
+    ytop = max(float(plot["neg_log10_padj"].max()) * 1.15, 5.0)
+    up_all = plot[plot["Regulation"] == "Upregulated"].sort_values("scores", ascending=False)
+    down_all = plot[plot["Regulation"] == "Downregulated"].sort_values("scores", ascending=True)
+    slots = _place_labels([up_all, down_all], n_labels, lim, ytop)
+    show = plot["names"].isin(list(slots))
+    plot.loc[show, "label"] = plot.loc[show, "names"]
 
     colors = {
         "Upregulated": "#E63946",
@@ -203,14 +262,12 @@ def _draw_volcano(plot, res, fc_thresh, pval_thresh, ctx):
         title=f"Volcano Plot: {comparison}", height=560,
     )
     fig.update_traces(marker=dict(size=6), textfont=dict(size=10, color="#444"), cliponaxis=False)
-    _stagger_labels(fig)
-    ymax = float(plot["neg_log10_padj"].max())
-    fig.update_yaxes(range=[0, max(ymax * 1.15, 5.0)])  # headroom so top labels are not cut off
+    _apply_label_positions(fig, slots)
+    fig.update_yaxes(range=[0, ytop])  # headroom so top labels are not cut off
     fig.update_layout(
         legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, title_text=""),
         margin=dict(t=110),
     )
-    lim = max(2.0, float(plot["lfc_plot"].abs().max()) * 1.1)
     fig.update_xaxes(range=[-lim, lim])
     fig.add_vline(x=fc_thresh, line_dash="dash", line_color="gray")
     fig.add_vline(x=-fc_thresh, line_dash="dash", line_color="gray")
