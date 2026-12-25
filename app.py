@@ -1,6 +1,7 @@
 """Immuno-CellScope: the Streamlit screen.
 
-The science lives in cellscope_core.py. This file only builds the page.
+The science lives in cellscope_core.py and the four result tabs in cellscope_tabs.py.
+This file builds the page frame: settings, sidebar, loading and processing.
 Secrets (webhook, Pro keys) come from the Streamlit Secrets box, never from here.
 """
 import hmac
@@ -8,15 +9,15 @@ import json
 import os
 import tempfile
 import time
+from types import SimpleNamespace
 
-import numpy as np
 import pandas as pd
-import plotly.express as px
 import requests
 import scanpy as sc
 import streamlit as st
 
 import cellscope_core as core
+import cellscope_tabs as tabs_ui
 
 # ==========================================
 # 1. SETTINGS
@@ -91,19 +92,6 @@ for _key, _value in _DEFAULTS.items():
 @st.cache_resource(show_spinner=False)
 def load_sample_dataset():
     return sc.datasets.pbmc3k_processed()
-
-
-def style_figure(fig, is_pro_user, template_name, wm_shift=-70, bottom=100):
-    """Apply the theme and (for free users) a watermark below the plot."""
-    fig.update_layout(template=template_name, margin=dict(b=bottom))
-    if not is_pro_user:
-        fig.add_annotation(
-            text=f"Generated with {APP_NAME}",
-            xref="paper", yref="paper", x=1.0, y=0, yshift=wm_shift,
-            showarrow=False, font=dict(size=11, color="rgba(120,120,120,0.85)"),
-            xanchor="right", yanchor="top",
-        )
-    return fig
 
 
 def is_valid_key(candidate):
@@ -341,6 +329,11 @@ if _info:
 st.markdown("---")
 st.caption(f"📸 **Active Camera Export:** `{quality_choice}` — Tap the camera icon at the top-right of any chart to download.")
 
+ctx = SimpleNamespace(
+    is_pro=is_pro, template=chart_template, config=plot_config,
+    app_name=APP_NAME, slug=clean_slug,
+)
+
 tab1, tab2, tab3, tab4 = st.tabs([
     "🗺️ UMAP Clusters",
     "🧬 Gene Expression",
@@ -351,122 +344,16 @@ tab1, tab2, tab3, tab4 = st.tabs([
 umap_df = pd.DataFrame(adata.obsm["X_umap"][:, :2], columns=["UMAP_1", "UMAP_2"], index=adata.obs_names)
 umap_df["Cluster"] = adata.obs[group_col].astype(str).to_numpy()
 
-# --------------------------- TAB 1: UMAP ----------------------------------
 with tab1:
-    st.subheader("Interactive UMAP Cell Clusters")
-    fig_cluster = px.scatter(
-        umap_df, x="UMAP_1", y="UMAP_2", color="Cluster",
-        title=f"Cell Clusters ({st.session_state.dataset_name})", opacity=0.85, height=520,
-    )
-    fig_cluster.update_traces(marker=dict(size=5))
-    fig_cluster = style_figure(fig_cluster, is_pro, chart_template)
-    st.plotly_chart(fig_cluster, use_container_width=True, config=plot_config)
-
-# --------------------------- TAB 2: GENE EXPRESSION -----------------------
+    tabs_ui.render_umap(umap_df, st.session_state.dataset_name, ctx)
 with tab2:
-    st.subheader("Search Any Gene")
-    raw_names = adata.raw.var_names if adata.raw is not None else adata.var_names
-    all_genes = core.ordered_gene_list(raw_names)
-    default_idx = all_genes.index("NKG7") if "NKG7" in all_genes else 0
-    selected_gene = st.selectbox(
-        "Type or select a gene (immune markers are listed first, e.g. CD3D, CD8A, MS4A1, NKG7, LYZ):",
-        all_genes, index=default_idx,
-    )
-
-    if selected_gene:
-        plot_df = umap_df.copy()
-        plot_df["Expression"] = core.get_gene_values(adata, selected_gene)
-
-        fig_gene = px.scatter(
-            plot_df.sort_values("Expression"), x="UMAP_1", y="UMAP_2", color="Expression",
-            color_continuous_scale="Viridis", labels={"Expression": selected_gene},
-            title=f"{selected_gene} Expression Across Single Cells", height=500,
-        )
-        fig_gene.update_traces(marker=dict(size=5))
-        fig_gene = style_figure(fig_gene, is_pro, chart_template)
-        st.plotly_chart(fig_gene, use_container_width=True, config=plot_config)
-
-        st.subheader(f"🎻 {selected_gene} Expression by Group (Violin Plot)")
-        fig_violin = px.violin(
-            plot_df, x="Cluster", y="Expression", color="Cluster",
-            box=True, points=False, height=520,
-            labels={"Expression": f"{selected_gene} expression"},
-        )
-        fig_violin.update_traces(spanmode="hard")  # never draw past the real data range
-        fig_violin.update_yaxes(rangemode="tozero")
-        fig_violin.update_layout(xaxis_tickangle=-35, showlegend=False)
-        fig_violin = style_figure(fig_violin, is_pro, chart_template, wm_shift=-135, bottom=170)
-        st.plotly_chart(fig_violin, use_container_width=True, config=plot_config)
-
-# --------------------------- TAB 3: DIFFERENTIAL EXPRESSION ---------------
+    tabs_ui.render_gene(adata, umap_df, ctx)
 with tab3:
-    st.subheader("🌋 Differential Gene Expression & Volcano Plot")
-    st.write("Compare one group of cells against another (or against all remaining cells) to find marker genes.")
+    tabs_ui.render_de(adata, group_col, st.session_state.dataset_name, ctx)
+with tab4:
+    tabs_ui.render_metadata(adata)
 
-    group_values = sorted(adata.obs[group_col].astype(str).unique().tolist())
-    c1, c2 = st.columns(2)
-    with c1:
-        target_group = st.selectbox("Target group (A):", group_values, index=0)
-    with c2:
-        ref_choices = ["All other cells (rest)"] + [g for g in group_values if g != target_group]
-        ref_group = st.selectbox("Compare against (B):", ref_choices, index=0)
+st.markdown("---")
+st.caption(f"{APP_NAME} is a research tool. Please validate important findings with independent methods.")
 
-    c3, c4, c5 = st.columns(3)
-    with c3:
-        fc_thresh = st.slider("Log2 fold-change cutoff:", 0.25, 3.0, 1.0, 0.25)
-    with c4:
-        pval_thresh = st.selectbox("Adjusted p-value cutoff:", [0.05, 0.01, 0.001, 1e-5], index=0)
-    with c5:
-        min_pct = st.slider(
-            "Min. % cells expressing:", 0, 50, 10, 5,
-            help="Hides genes detected in fewer than this % of cells in BOTH groups. Removes unreliable extreme fold-changes.",
-        )
-
-    if st.button("🚀 Run Differential Expression Analysis", type="primary"):
-        with st.spinner(f"Running Wilcoxon rank-sum test for {target_group}..."):
-            try:
-                reference = None if ref_group.startswith("All other") else ref_group
-                table = core.run_de(adata, group_col, target_group, reference)
-                st.session_state.de_result = {
-                    "table": table,
-                    "dataset": st.session_state.dataset_name,
-                    "group_col": group_col,
-                    "target": target_group,
-                    "reference": ref_group,
-                }
-            except Exception as e:
-                st.session_state.de_result = None
-                st.error(f"Could not run this comparison: {e}")
-
-    res = st.session_state.de_result
-    if res and res["dataset"] == st.session_state.dataset_name and res["group_col"] == group_col:
-        table = res["table"].copy()
-        keep = core.passes_min_pct(table, min_pct / 100.0)
-        table["Regulation"] = core.label_regulation(table, fc_thresh, pval_thresh)
-
-        plot = table[keep].dropna(subset=["lfc_plot", "pvals_adj"]).copy()
-        plot["neg_log10_padj"] = -np.log10(plot["pvals_adj"].clip(lower=1e-300))
-        n_up = int((plot["Regulation"] == "Upregulated").sum())
-        n_down = int((plot["Regulation"] == "Downregulated").sum())
-        n_hidden = int((~keep).sum())
-        st.caption(
-            f"{res['target']} vs {res['reference']}: {n_up:,} upregulated, {n_down:,} downregulated. "
-            f"{n_hidden:,} low-expression genes hidden."
-        )
-
-        if plot.empty:
-            st.warning("No genes pass the filters. Try lowering 'Min. % cells expressing'.")
-        else:
-            plot["label"] = ""
-            up_top = plot[plot["Regulation"] == "Upregulated"].nlargest(6, "scores").index
-            down_top = plot[plot["Regulation"] == "Downregulated"].nsmallest(6, "scores").index
-            labelled = up_top.append(down_top)
-            plot.loc[labelled, "label"] = plot.loc[labelled, "names"]
-
-            color_map = {
-                "Upregulated": "#E63946",
-                "Downregulated": "#457B9D",
-                "Not significant": "rgba(160, 160, 160, 0.45)",
-            }
-            fig_volcano = px.scatter(
-                plot, x="lfc_plot", y="neg_log10_padj"), color
+# END OF app.py
