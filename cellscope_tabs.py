@@ -155,10 +155,28 @@ def render_de(adata, group_col, dataset_name, ctx):
     )
 
 
+def _stagger_labels(fig):
+    """Give neighbouring gene labels different positions so they do not sit on top of each other."""
+    slots = ["top center", "bottom center", "middle right", "middle left", "top right", "bottom left"]
+
+    def _apply(trace):
+        texts = list(trace.text) if trace.text is not None else []
+        positions, k = [], 0
+        for t in texts:
+            if t:
+                positions.append(slots[k % len(slots)])
+                k += 1
+            else:
+                positions.append("top center")
+        trace.update(textposition=positions)
+
+    fig.for_each_trace(_apply)
+
+
 def _draw_volcano(plot, res, fc_thresh, pval_thresh, ctx):
     plot["label"] = ""
-    up_top = plot[plot["Regulation"] == "Upregulated"].nlargest(6, "scores").index
-    down_top = plot[plot["Regulation"] == "Downregulated"].nsmallest(6, "scores").index
+    up_top = plot[plot["Regulation"] == "Upregulated"].nlargest(5, "scores").index
+    down_top = plot[plot["Regulation"] == "Downregulated"].nsmallest(5, "scores").index
     labelled = up_top.append(down_top)
     plot.loc[labelled, "label"] = plot.loc[labelled, "names"]
 
@@ -179,12 +197,19 @@ def _draw_volcano(plot, res, fc_thresh, pval_thresh, ctx):
             "lfc_plot": False, "neg_log10_padj": False, "label": False,
         },
         labels={
-            "lfc_plot": f"Log2 fold change ({comparison})",
+            "lfc_plot": "Log2 fold change",
             "neg_log10_padj": "-Log10 adjusted p-value",
         },
         title=f"Volcano Plot: {comparison}", height=560,
     )
-    fig.update_traces(marker=dict(size=6), textposition="top center", textfont=dict(size=10))
+    fig.update_traces(marker=dict(size=6), textfont=dict(size=10, color="#444"), cliponaxis=False)
+    _stagger_labels(fig)
+    ymax = float(plot["neg_log10_padj"].max())
+    fig.update_yaxes(range=[0, max(ymax * 1.15, 5.0)])  # headroom so top labels are not cut off
+    fig.update_layout(
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, title_text=""),
+        margin=dict(t=110),
+    )
     lim = max(2.0, float(plot["lfc_plot"].abs().max()) * 1.1)
     fig.update_xaxes(range=[-lim, lim])
     fig.add_vline(x=fc_thresh, line_dash="dash", line_color="gray")
