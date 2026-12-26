@@ -188,56 +188,84 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _place_labels(ranked_frames, n_each, lim, ytop):
-    """Return {gene: textposition} for up to n_each genes per frame, with no overlapping labels."""
+def _covers_dots(box, ox, oy):
+    return bool(np.any((ox + 4 > box[0]) & (ox - 4 < box[2]) & (oy + 4 > box[1]) & (oy - 4 < box[3])))
+
+
+def _place_labels(ranked_frames, n_each, lim, ytop, others):
+    """Return {gene: textposition} for up to n_each genes per frame, with no overlapping labels.
+
+    `others` holds the other significant genes. A label avoids covering their dots wherever there is room.
+    """
     boxes = {w: [] for w in _WIDTHS}
     dots = {w: [] for w in _WIDTHS}
+    if len(others) > 1500:
+        others = others.sample(1500, random_state=0)
+    ox = {w: ((others["lfc_plot"].to_numpy() + lim) / (2 * lim) * w) for w in _WIDTHS}
+    oy = others["neg_log10_padj"].to_numpy() / ytop * _PLOT_H0
     chosen = {}
     for ranked in ranked_frames:
         count = 0
-        for _, row in ranked.head(60).iterrows():
+        for _, row in ranked.head(40).iterrows():
             if count >= n_each:
                 break
             name = str(row["names"])
             y = row["neg_log10_padj"] / ytop * _PLOT_H0
             xs = {w: (row["lfc_plot"] + lim) / (2 * lim) * w for w in _WIDTHS}
-            for slot in _SLOTS:
-                ok = True
-                for w in _WIDTHS:
-                    box = _label_box(slot, xs[w], y, name)
-                    dot = (xs[w] - 4, y - 4, xs[w] + 4, y + 4)
-                    outside = box[0] < -30 or box[2] > w + 30 or box[3] > _PLOT_H0 + 20 or box[1] < -2
-                    if outside or any(_overlap(box, b) for b in boxes[w]) or any(_overlap(box, d) for d in dots[w]) \
-                            or any(_overlap(dot, b) for b in boxes[w]):
-                        ok = False
-                        break
-                if ok:
+            placed = False
+            for avoid_dots in (True, False):  # first try a spot that covers no other dot
+                for slot in _SLOTS:
+                    ok = True
                     for w in _WIDTHS:
-                        boxes[w].append(_label_box(slot, xs[w], y, name))
-                        dots[w].append((xs[w] - 4, y - 4, xs[w] + 4, y + 4))
-                    chosen[name] = slot
-                    count += 1
+                        box = _label_box(slot, xs[w], y, name)
+                        dot = (xs[w] - 4, y - 4, xs[w] + 4, y + 4)
+                        outside = box[0] < -30 or box[2] > w + 30 or box[3] > _PLOT_H0 + 20 or box[1] < -2
+                        if outside or any(_overlap(box, b) for b in boxes[w]) or any(_overlap(box, d) for d in dots[w]) \
+                                or any(_overlap(dot, b) for b in boxes[w]) \
+                                or (avoid_dots and _covers_dots(box, ox[w], oy)):
+                            ok = False
+                            break
+                    if ok:
+                        for w in _WIDTHS:
+                            boxes[w].append(_label_box(slot, xs[w], y, name))
+                            dots[w].append((xs[w] - 4, y - 4, xs[w] + 4, y + 4))
+                        chosen[name] = slot
+                        count += 1
+                        placed = True
+                        break
+                if placed:
                     break
     return chosen
 
 
-def _apply_label_positions(fig, slots_by_gene):
-    def _apply(trace):
-        texts = list(trace.text) if trace.text is not None else []
-        trace.update(textposition=[slots_by_gene.get(t, "top center") if t else "top center" for t in texts])
+_ANCHORS = {  # slot -> (x anchor, y anchor, x shift px, y shift px)
+    "top center": ("center", "bottom", 0, 5),
+    "bottom center": ("center", "top", 0, -5),
+    "middle right": ("left", "middle", 5, 0),
+    "middle left": ("right", "middle", -5, 0),
+    "top right": ("left", "bottom", 5, 5),
+    "bottom left": ("right", "top", -5, -5),
+}
 
-    fig.for_each_trace(_apply)
+
+def _add_labels(fig, plot, slots):
+    """Draw gene labels with a faint white background so they stay readable over dots."""
+    for _, r in plot[plot["names"].isin(list(slots))].iterrows():
+        xa, ya, dx, dy = _ANCHORS[slots[r["names"]]]
+        fig.add_annotation(
+            x=r["lfc_plot"], y=r["neg_log10_padj"], xref="x", yref="y", text=str(r["names"]),
+            showarrow=False, xanchor=xa, yanchor=ya, xshift=dx, yshift=dy,
+            font=dict(size=10, color="#333"), bgcolor="rgba(255,255,255,0.8)", borderpad=1,
+        )
 
 
 def _draw_volcano(plot, res, fc_thresh, pval_thresh, n_labels, ctx):
-    plot["label"] = ""
     lim = max(2.0, float(plot["lfc_plot"].abs().max()) * 1.1)
     ytop = max(float(plot["neg_log10_padj"].max()) * 1.15, 5.0)
     up_all = plot[plot["Regulation"] == "Upregulated"].sort_values("scores", ascending=False)
     down_all = plot[plot["Regulation"] == "Downregulated"].sort_values("scores", ascending=True)
-    slots = _place_labels([up_all, down_all], n_labels, lim, ytop)
-    show = plot["names"].isin(list(slots))
-    plot.loc[show, "label"] = plot.loc[show, "names"]
+    others = plot[plot["Regulation"] != "Not significant"]
+    slots = _place_labels([up_all, down_all], n_labels, lim, ytop, others)
 
     colors = {
         "Upregulated": "#E63946",
@@ -249,11 +277,11 @@ def _draw_volcano(plot, res, fc_thresh, pval_thresh, n_labels, ctx):
         plot, x="lfc_plot", y="neg_log10_padj", color="Regulation",
         color_discrete_map=colors,
         category_orders={"Regulation": ["Upregulated", "Downregulated", "Not significant"]},
-        text="label", hover_name="names",
+        hover_name="names",
         hover_data={
             "logfoldchanges": ":.2f", "pvals_adj": ":.2e",
             "pct_target": ":.0%", "pct_reference": ":.0%",
-            "lfc_plot": False, "neg_log10_padj": False, "label": False,
+            "lfc_plot": False, "neg_log10_padj": False,
         },
         labels={
             "lfc_plot": "Log2 fold change",
@@ -261,8 +289,8 @@ def _draw_volcano(plot, res, fc_thresh, pval_thresh, n_labels, ctx):
         },
         title=f"Volcano Plot: {comparison}", height=560,
     )
-    fig.update_traces(marker=dict(size=6), textfont=dict(size=10, color="#444"), cliponaxis=False)
-    _apply_label_positions(fig, slots)
+    fig.update_traces(marker=dict(size=6))
+    _add_labels(fig, plot, slots)
     fig.update_yaxes(range=[0, ytop])  # headroom so top labels are not cut off
     fig.update_layout(
         legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, title_text=""),
