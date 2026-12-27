@@ -16,7 +16,9 @@ import requests
 import scanpy as sc
 import streamlit as st
 
+import cellscope_celltypes as celltypes
 import cellscope_core as core
+import cellscope_labels_ui as labels_ui
 import cellscope_tabs as tabs_ui
 
 # ==========================================
@@ -80,6 +82,8 @@ _DEFAULTS = {
     "de_result": None,
     "is_pro": False,
     "last_feedback": 0.0,
+    "is_sample": False,
+    "annotation": None,
 }
 for _key, _value in _DEFAULTS.items():
     if _key not in st.session_state:
@@ -160,6 +164,8 @@ with st.sidebar:
                 st.session_state.dataset_name = "Human PBMC 3k (Processed Immune Cells)"
                 st.session_state.prep_info = {"kind": "processed"}
                 st.session_state.de_result = None
+                st.session_state.is_sample = True
+                st.session_state.annotation = None
                 st.session_state.load_error = None
             except Exception:
                 st.session_state.load_error = "Could not download the sample data. Please try again in a moment."
@@ -245,6 +251,8 @@ if uploaded_file is not None:
                 st.session_state.dataset_name = uploaded_file.name
                 st.session_state.prep_info = None
                 st.session_state.de_result = None
+                st.session_state.is_sample = False
+                st.session_state.annotation = None
                 st.session_state.load_error = None
             except Exception as e:
                 st.session_state.load_error = (
@@ -300,6 +308,17 @@ if not adata.uns.get("cellscope_ready", False):
                 st.rerun()
     adata.uns["cellscope_ready"] = True
 
+# --- Suggest immune cell types for uploaded data (once per dataset) --------
+_has_names = any(str(c).lower() == "cell_type" for c in adata.obs.columns)
+if not st.session_state.is_sample and st.session_state.annotation is None and not _has_names:
+    _base = core.candidate_group_columns(adata.obs)
+    if _base and str(_base[0]).lower() in core.GROUP_COLUMN_PRIORITY:
+        try:
+            with st.spinner("Suggesting cell types..."):
+                st.session_state.annotation = celltypes.annotate_dataset(adata, _base[0], st.session_state.dataset_name)
+        except Exception as e:
+            st.session_state.annotation = {"error": str(e), "dataset": st.session_state.dataset_name}
+
 # --- Choose how cells are grouped -----------------------------------------
 group_cols = core.candidate_group_columns(adata.obs)
 if not group_cols:
@@ -325,6 +344,8 @@ if _info:
             st.write("• " + line)
         if adata.uns.get("cellscope_note"):
             st.write("• " + adata.uns["cellscope_note"])
+        if st.session_state.annotation and "table" in st.session_state.annotation:
+            st.write("• Cell types were suggested from a built-in immune marker panel (see the Cell Types tab). Please check them.")
 
 st.markdown("---")
 st.caption(f"📸 **Active Camera Export:** `{quality_choice}` — Tap the camera icon at the top-right of any chart to download.")
@@ -334,8 +355,9 @@ ctx = SimpleNamespace(
     app_name=APP_NAME, slug=clean_slug,
 )
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab_types, tab2, tab3, tab4 = st.tabs([
     "🗺️ UMAP Clusters",
+    "🏷️ Cell Types",
     "🧬 Gene Expression",
     "🌋 Differential Expression (Volcano)",
     "📋 Cell Metadata",
@@ -346,6 +368,8 @@ umap_df["Cluster"] = adata.obs[group_col].astype(str).to_numpy()
 
 with tab1:
     tabs_ui.render_umap(umap_df, st.session_state.dataset_name, ctx)
+with tab_types:
+    labels_ui.render_cell_types(adata, st.session_state.dataset_name, ctx)
 with tab2:
     tabs_ui.render_gene(adata, umap_df, ctx)
 with tab3:

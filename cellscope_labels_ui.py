@@ -1,0 +1,67 @@
+"""Immuno-CellScope: the "Cell Types" tab, where suggested names can be reviewed and renamed."""
+import plotly.express as px
+import streamlit as st
+
+import cellscope_celltypes as ct
+import cellscope_tabs as tabs
+
+
+def render_cell_types(adata, dataset_name, ctx):
+    st.subheader("🏷️ Suggested Cell Types")
+    ann = st.session_state.annotation
+    if not ann or ann.get("dataset") != dataset_name:
+        st.info(
+            "Cell types are suggested automatically for uploaded data. This dataset "
+            "(the built-in sample, or a file that already had cell-type names) keeps its own labels."
+        )
+        return
+    if "error" in ann:
+        st.warning(f"Cell types could not be suggested for this dataset: {ann['error']}")
+        return
+
+    st.caption(
+        "Each cluster is scored against a built-in panel of immune marker genes (human or mouse names). "
+        "These are suggestions, not a verdict: check the evidence genes and rename anything you disagree with. "
+        "Confidence: high / medium / low show how clearly one type beat the others; none means no known type matched."
+    )
+
+    table = ann["table"]
+    shown = table[["Cluster", "Suggested cell type", "Confidence", "Evidence genes", "Cells"]]
+    edited = st.data_editor(
+        shown, hide_index=True, use_container_width=True, num_rows="fixed",
+        disabled=["Cluster", "Confidence", "Evidence genes", "Cells"],
+        key=f"ct_editor_{ann.get('version', 0)}",
+    )
+    st.caption("Tap a name in the **Suggested cell type** column to rename it, then press Apply.")
+
+    if st.button("✅ Apply these names", type="primary"):
+        old = table["Suggested cell type"].tolist()
+        new = [str(n).strip() for n in edited["Suggested cell type"]]
+        new = [n if n and n.lower() != "nan" else o for n, o in zip(new, old)]
+        ct.apply_names(adata, ann["cluster_col"], dict(zip(table["Cluster"], new)))
+        ann["table"]["Suggested cell type"] = new
+        ann["version"] = ann.get("version", 0) + 1
+        st.session_state.de_result = None
+        st.rerun()
+
+    st.download_button(
+        "📥 Download cell-type table (.CSV)",
+        data=table.to_csv(index=False), file_name=f"{ctx.slug}_cell_types.csv", mime="text/csv",
+    )
+    st.info("Use **Group cells by** (above the tabs) to switch between these names and the original clusters.")
+
+    scores = ann["scores"]
+    keep = scores.columns[scores.max(axis=0) >= 0.1]
+    if len(keep):
+        fig = px.imshow(
+            scores[keep], text_auto=".2f", aspect="auto", color_continuous_scale="Blues", zmin=0, zmax=1,
+            labels=dict(color="Score", x="Cell type", y="Cluster"),
+            title="How well each cluster matches each cell type", height=max(320, 38 * len(scores) + 200),
+        )
+        fig.update_xaxes(tickangle=-35)
+        fig.update_coloraxes(showscale=False)
+        fig = tabs.style_figure(fig, ctx, wm_shift=-125, bottom=160)
+        st.plotly_chart(fig, use_container_width=True, config=ctx.config)
+
+
+# END OF cellscope_labels_ui.py
