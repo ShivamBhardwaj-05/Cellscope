@@ -143,8 +143,8 @@ def apply_names(adata, cluster_col, mapping, key="cell_type"):
     adata.obs[key] = pd.Categorical(names, categories=order)
 
 
-def annotate_dataset(adata, cluster_col, dataset_name):
-    """Suggest cell types for each cluster and store them in adata.obs['cell_type']."""
+def annotate_dataset(adata, cluster_col, dataset_name, write=True):
+    """Suggest cell types for each cluster (and store them in adata.obs['cell_type'] unless write=False)."""
     source = adata.raw if adata.raw is not None else adata
     upper = {str(g).upper(): g for g in source.var_names}
     wanted = [g for g in ALL_MARKERS if g in upper]
@@ -161,7 +161,8 @@ def annotate_dataset(adata, cluster_col, dataset_name):
     pct_df = (expr > 0).groupby(clusters).mean().loc[mean_df.index]
     sizes = pd.Series(clusters).value_counts()
     table, scores = score_clusters(mean_df, pct_df, sizes, display={g: upper[g] for g in wanted})
-    apply_names(adata, cluster_col, dict(zip(table["Cluster"], table["Suggested cell type"])))
+    if write:
+        apply_names(adata, cluster_col, dict(zip(table["Cluster"], table["Suggested cell type"])))
     return {"table": table, "scores": scores, "cluster_col": cluster_col, "dataset": dataset_name}
 
 

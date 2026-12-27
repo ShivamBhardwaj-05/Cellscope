@@ -13,7 +13,7 @@ import cellscope_core as core
 
 def style_figure(fig, ctx, wm_shift=-70, bottom=100):
     """Apply the theme and (for free users) a watermark below the plot."""
-    fig.update_layout(template=ctx.template, margin=dict(b=bottom, r=40))
+    fig.update_layout(template=ctx.template, margin=dict(b=bottom, r=40), font=dict(family="Arial, Helvetica, sans-serif"))
     if not ctx.is_pro:
         fig.add_annotation(
             text=f"Generated with {ctx.app_name}",
@@ -27,13 +27,15 @@ def style_figure(fig, ctx, wm_shift=-70, bottom=100):
 # --------------------------- TAB 1: UMAP ----------------------------------
 def render_umap(umap_df, dataset_name, ctx):
     st.subheader("Interactive UMAP Cell Clusters")
+    short = dataset_name if len(dataset_name) <= 30 else dataset_name[:29] + "…"
     fig = px.scatter(
         umap_df, x="UMAP_1", y="UMAP_2", color="Cluster",
-        title=f"Cell Clusters ({dataset_name})", opacity=0.85, height=520,
+        title=f"Cell Clusters ({short})", opacity=0.85, height=520,
     )
     fig.update_traces(marker=dict(size=5))
     fig = style_figure(fig, ctx)
     st.plotly_chart(fig, use_container_width=True, config=ctx.config)
+    st.caption("UMAP axes have no units: only which cells sit close together matters, not the numbers.")
 
 
 # --------------------------- TAB 2: GENE EXPRESSION -----------------------
@@ -323,7 +325,8 @@ def _draw_top_table(plot, res):
 # --------------------------- TAB 4: METADATA ------------------------------
 def render_metadata(adata):
     st.subheader("📋 Cell Metadata Preview (First 20 Cells)")
-    st.dataframe(adata.obs.head(20), use_container_width=True)
+    meta = adata.obs.head(20).drop(columns=["n_genes_by_counts"], errors="ignore")  # duplicate of n_genes
+    st.dataframe(meta, use_container_width=True)
 
 
 # END OF cellscope_tabs.py

@@ -6,6 +6,40 @@ import cellscope_celltypes as ct
 import cellscope_tabs as tabs
 
 
+def _family(name):
+    """Broad cell family of a name, so 'CD4 T cells' and 'T cells' count as agreeing."""
+    n = str(name).lower()
+    for key, fam in [("plasmacytoid", "pdc"), ("plasma", "plasma"), ("megakaryocyte", "mk"), ("platelet", "mk"),
+                     ("dendritic", "dc"), ("nk", "nk"), ("monocyte", "mono"), ("macrophage", "mac"),
+                     ("b cell", "b"), ("t cell", "t"), ("neutrophil", "neut"), ("mast", "mast"), ("erythro", "ery")]:
+        if key in n:
+            return fam
+    return n
+
+
+def _benchmark(adata):
+    st.markdown("**🔬 Test the suggestions on real data.** This sample already carries expert cell-type names. "
+                "Run the suggester on its clusters and compare.")
+    if st.button("Run suggestions on the sample"):
+        col = next((c for c in ("louvain", "leiden", "cell_type") if c in adata.obs.columns), None)
+        if col is None:
+            st.warning("No named clusters were found in this sample.")
+            return
+        try:
+            res = ct.annotate_dataset(adata, col, "benchmark", write=False)
+            t = res["table"][["Cluster", "Suggested cell type", "Confidence", "Evidence genes", "Cells"]].copy()
+            t = t.rename(columns={"Cluster": "Known name in file"})
+            t["Agrees?"] = ["✅" if _family(a) == _family(b) else "⚠️" for a, b in zip(t["Known name in file"], t["Suggested cell type"])]
+            st.session_state.benchmark = t
+        except Exception as e:
+            st.warning(f"Could not run the test: {e}")
+    t = st.session_state.get("benchmark")
+    if t is not None:
+        st.dataframe(t, hide_index=True, use_container_width=True)
+        st.caption(f"{int((t['Agrees?'] == '✅').sum())} of {len(t)} clusters agree with the names in the file "
+                   "(a broad match such as 'T cells' for 'CD4 T cells' counts as agreeing).")
+
+
 def render_cell_types(adata, dataset_name, ctx):
     st.subheader("🏷️ Suggested Cell Types")
     ann = st.session_state.annotation
@@ -14,6 +48,8 @@ def render_cell_types(adata, dataset_name, ctx):
             "Cell types are suggested automatically for uploaded data. This dataset "
             "(the built-in sample, or a file that already had cell-type names) keeps its own labels."
         )
+        if st.session_state.is_sample:
+            _benchmark(adata)
         return
     if "error" in ann:
         st.warning(f"Cell types could not be suggested for this dataset: {ann['error']}")

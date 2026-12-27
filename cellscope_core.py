@@ -279,7 +279,7 @@ def describe_processing(info):
             f"{info.get('removed_high_mito', 0):,} with over 20% mitochondrial reads)."
         )
     if kind != "scaled":
-        lines.append("Used the 2,000 most variable genes for PCA, UMAP and clustering. All genes remain searchable.")
+        lines.append("Used up to the 2,000 most variable genes for PCA, UMAP and clustering (fewer if the file has fewer genes). All genes remain searchable.")
     if info.get("clusterer"):
         lines.append(f"Grouping: {info['clusterer']}.")
     lines.extend(info.get("notes", []))
