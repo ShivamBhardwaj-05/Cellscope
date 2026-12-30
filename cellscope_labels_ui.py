@@ -74,6 +74,7 @@ def render_cell_types(adata, dataset_name, ctx):
         old = table["Suggested cell type"].tolist()
         new = [str(n).strip() for n in edited["Suggested cell type"]]
         new = [n if n and n.lower() != "nan" else o for n, o in zip(new, old)]
+        ann.setdefault("original_names", list(old))  # kept for the run log
         ct.apply_names(adata, ann["cluster_col"], dict(zip(table["Cluster"], new)))
         ann["table"]["Suggested cell type"] = new
         ann["version"] = ann.get("version", 0) + 1

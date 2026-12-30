@@ -4,6 +4,8 @@ This file contains NO Streamlit code. Keeping the science separate from the
 screen layout (app.py) makes each part easier to test and to fix.
 """
 import re
+import time
+from contextlib import contextmanager
 
 import anndata as ad
 import numpy as np
@@ -164,12 +166,25 @@ def _label_clusters(adata, labels, key):
     )
 
 
+SEED = 0  # every random step uses this seed, so the same file always gives the same result
+
+
+@contextmanager
+def _timed(info, name):
+    """Record how many seconds a step takes (shown to the user and saved in the run log)."""
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        info["timings"].append((name, round(time.perf_counter() - t0, 2)))
+
+
 def add_clusters(adata, resolution=1.0, key="leiden"):
     """Cluster cells with Leiden; fall back to k-means if Leiden is unavailable."""
     try:
         sc.tl.leiden(
             adata, resolution=resolution, key_added=key,
-            flavor="igraph", n_iterations=2, directed=False,
+            flavor="igraph", n_iterations=2, directed=False, random_state=SEED,
         )
         _label_clusters(adata, adata.obs[key].astype(str).to_numpy(), key)
         return "Leiden graph clustering"
@@ -177,7 +192,7 @@ def add_clusters(adata, resolution=1.0, key="leiden"):
         from sklearn.cluster import KMeans
 
         k = int(max(2, min(8, adata.n_obs // 20)))
-        labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(adata.obsm["X_pca"])
+        labels = KMeans(n_clusters=k, n_init=10, random_state=SEED).fit_predict(adata.obsm["X_pca"])
         _label_clusters(adata, labels, key)
         return "k-means clustering (Leiden was unavailable)"
 
@@ -192,7 +207,10 @@ def preprocess(adata, kind, resolution=1.0):
         "removed_high_mito": 0,
         "clusterer": "",
         "notes": [],
+        "timings": [],
+        "params": {"random_seed": SEED},
     }
+    par = info["params"]
     if kind == "empty":
         raise ValueError("The matrix contains only zeros.")
 
@@ -202,29 +220,32 @@ def preprocess(adata, kind, resolution=1.0):
 
     if kind == "counts":
         min_genes = int(min(200, max(10, adata.n_vars // 20)))
-        before = adata.n_obs
-        sc.pp.filter_cells(adata, min_genes=min_genes)
-        sc.pp.filter_genes(adata, min_cells=3)
-        info["removed_cells_qc"] = int(before - adata.n_obs)
+        par.update(min_genes_per_cell=min_genes, min_cells_per_gene=3, max_mito_percent=20, target_sum=10000)
+        with _timed(info, "Quality control"):
+            before = adata.n_obs
+            sc.pp.filter_cells(adata, min_genes=min_genes)
+            sc.pp.filter_genes(adata, min_cells=3)
+            info["removed_cells_qc"] = int(before - adata.n_obs)
 
-        mito = np.asarray(adata.var_names.str.upper().str.startswith("MT-"))
-        adata.var["mt"] = mito
-        if mito.any():
-            sc.pp.calculate_qc_metrics(
-                adata, qc_vars=["mt"], percent_top=None, log1p=False, inplace=True
-            )
-            keep = (adata.obs["pct_counts_mt"] < 20).to_numpy()
-            info["removed_high_mito"] = int((~keep).sum())
-            adata = adata[keep].copy()
-        else:
-            info["notes"].append("No mitochondrial (MT-) genes found, so the mito filter was skipped.")
-
+            mito = np.asarray(adata.var_names.str.upper().str.startswith("MT-"))
+            adata.var["mt"] = mito
+            if mito.any():
+                sc.pp.calculate_qc_metrics(
+                    adata, qc_vars=["mt"], percent_top=None, log1p=False, inplace=True
+                )
+                keep = (adata.obs["pct_counts_mt"] < 20).to_numpy()
+                info["removed_high_mito"] = int((~keep).sum())
+                adata = adata[keep].copy()
+            else:
+                info["notes"].append("No mitochondrial (MT-) genes found, so the mito filter was skipped.")
         if adata.n_obs < 30:
             raise ValueError("Fewer than 30 cells passed quality control. Check that this is a cells x genes count table.")
-        sc.pp.normalize_total(adata, target_sum=1e4)
-        sc.pp.log1p(adata)
+        with _timed(info, "Normalisation"):
+            sc.pp.normalize_total(adata, target_sum=1e4)
+            sc.pp.log1p(adata)
     elif kind == "normalized":
-        sc.pp.log1p(adata)
+        with _timed(info, "Normalisation"):
+            sc.pp.log1p(adata)
         info["notes"].append("Values looked normalised but not log-transformed, so log1p was applied.")
     elif kind == "lognorm":
         info["notes"].append("Values looked already log-normalised, so no normalisation was applied.")
@@ -238,25 +259,35 @@ def preprocess(adata, kind, resolution=1.0):
         raise ValueError("Fewer than 30 cells are available, which is too few to cluster.")
 
     if kind != "scaled":
-        if adata.n_vars > 300:
-            n_top = int(min(2000, adata.n_vars - 1))
-            sc.pp.highly_variable_genes(adata, n_top_genes=n_top, flavor="seurat")
-            adata.raw = adata.copy()  # keep all genes (log-normalised) for plots and DE
-            adata = adata[:, adata.var["highly_variable"].to_numpy()].copy()
-        else:
-            adata.raw = adata.copy()
-        sc.pp.scale(adata, max_value=10)
+        with _timed(info, "Variable genes and scaling"):
+            if adata.n_vars > 300:
+                n_top = int(min(2000, adata.n_vars - 1))
+                par.update(n_top_variable_genes=n_top, variable_gene_method="seurat")
+                sc.pp.highly_variable_genes(adata, n_top_genes=n_top, flavor="seurat")
+                adata.raw = adata.copy()  # keep all genes (log-normalised) for plots and DE
+                adata = adata[:, adata.var["highly_variable"].to_numpy()].copy()
+            else:
+                adata.raw = adata.copy()
+            par["scale_max_value"] = 10
+            sc.pp.scale(adata, max_value=10)
 
     n_comps = int(min(30, adata.n_obs - 1, adata.n_vars - 1))
     if n_comps < 2:
         raise ValueError("Not enough genes or cells to run PCA.")
-    sc.pp.pca(adata, n_comps=n_comps)
-    sc.pp.neighbors(adata, n_neighbors=int(min(15, adata.n_obs - 1)), n_pcs=n_comps)
-    sc.tl.umap(adata)
-    info["clusterer"] = add_clusters(adata, resolution)
+    n_nb = int(min(15, adata.n_obs - 1))
+    par.update(n_pcs=n_comps, n_neighbors=n_nb, leiden_resolution=resolution, leiden_flavor="igraph", leiden_n_iterations=2)
+    with _timed(info, "PCA"):
+        sc.pp.pca(adata, n_comps=n_comps, random_state=SEED)
+    with _timed(info, "Neighbours"):
+        sc.pp.neighbors(adata, n_neighbors=n_nb, n_pcs=n_comps, random_state=SEED)
+    with _timed(info, "UMAP"):
+        sc.tl.umap(adata, random_state=SEED)
+    with _timed(info, "Clustering"):
+        info["clusterer"] = add_clusters(adata, resolution)
 
     info["cells_after"] = int(adata.n_obs)
     info["genes_after"] = int(adata.raw.n_vars if adata.raw is not None else adata.n_vars)
+    info["total_seconds"] = round(sum(t for _, t in info["timings"]), 1)
     return adata, info
 
 
@@ -375,3 +406,6 @@ def run_de(adata, groupby, target, reference=None, key="cellscope_de"):
     else:
         X, var_names = adata.X, adata.var_names
     return annotate_de(df, X, var_names, mask_a, mask_b)
+
+
+# END OF cellscope_core.py

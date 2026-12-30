@@ -9,6 +9,7 @@ No Streamlit code here. How it works, in plain words:
 Gene names are matched ignoring capital letters, so human (CD3D) and mouse (Cd3d) data both work.
 """
 import re
+import time
 
 import numpy as np
 import pandas as pd
@@ -34,6 +35,7 @@ ALL_MARKERS = sorted({g for pos, neg in LINEAGES.values() for g in pos + neg}
                      | {"CD8A", "CD8B", "CD4", "FOXP3", "IL2RA", "CTLA4", "TIGIT", "IKZF2",
                         "VCAN", "S100A12", "FCGR3A", "MS4A7", "LST1", "AIF1", "IFITM3", "SERPINA1"})
 
+PANEL_VERSION = "1.0"  # bump when the marker panel changes
 NEG_WEIGHT = 0.7   # how strongly a negative marker lowers a score
 MIN_SCORE = 0.25   # below this: "Unassigned"
 
@@ -145,6 +147,7 @@ def apply_names(adata, cluster_col, mapping, key="cell_type"):
 
 def annotate_dataset(adata, cluster_col, dataset_name, write=True):
     """Suggest cell types for each cluster (and store them in adata.obs['cell_type'] unless write=False)."""
+    t0 = time.perf_counter()
     source = adata.raw if adata.raw is not None else adata
     upper = {str(g).upper(): g for g in source.var_names}
     wanted = [g for g in ALL_MARKERS if g in upper]
@@ -163,7 +166,8 @@ def annotate_dataset(adata, cluster_col, dataset_name, write=True):
     table, scores = score_clusters(mean_df, pct_df, sizes, display={g: upper[g] for g in wanted})
     if write:
         apply_names(adata, cluster_col, dict(zip(table["Cluster"], table["Suggested cell type"])))
-    return {"table": table, "scores": scores, "cluster_col": cluster_col, "dataset": dataset_name}
+    return {"table": table, "scores": scores, "cluster_col": cluster_col, "dataset": dataset_name,
+            "panel_version": PANEL_VERSION, "seconds": round(time.perf_counter() - t0, 2)}
 
 
 # END OF cellscope_celltypes.py

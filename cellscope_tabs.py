@@ -9,6 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 import cellscope_core as core
+import cellscope_runlog as runlog
 
 
 def style_figure(fig, ctx, wm_shift=-70, bottom=100):
@@ -118,6 +119,9 @@ def render_de(adata, group_col, dataset_name, ctx):
                     "table": table, "dataset": dataset_name, "group_col": group_col,
                     "target": target_group, "reference": ref_group,
                 }
+                st.session_state.de_history = list(st.session_state.get("de_history") or []) + [
+                    runlog.de_entry(group_col, target_group, ref_group, fc_thresh, pval_thresh, min_pct)
+                ]
             except Exception as e:
                 st.session_state.de_result = None
                 st.error(f"Could not run this comparison: {e}")

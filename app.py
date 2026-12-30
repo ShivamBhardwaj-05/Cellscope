@@ -6,8 +6,6 @@ Secrets (webhook, Pro keys) come from the Streamlit Secrets box, never from here
 """
 import hmac
 import json
-import os
-import tempfile
 import time
 from types import SimpleNamespace
 
@@ -18,8 +16,11 @@ import streamlit as st
 
 import cellscope_celltypes as celltypes
 import cellscope_core as core
+import cellscope_io as cio
 import cellscope_labels_ui as labels_ui
+import cellscope_runlog as runlog
 import cellscope_tabs as tabs_ui
+import cellscope_warmup as warmup
 
 # ==========================================
 # 1. SETTINGS
@@ -84,6 +85,7 @@ _DEFAULTS = {
     "last_feedback": 0.0,
     "is_sample": False,
     "annotation": None,
+    "de_history": [],
 }
 for _key, _value in _DEFAULTS.items():
     if _key not in st.session_state:
@@ -98,28 +100,19 @@ def load_sample_dataset():
     return sc.datasets.pbmc3k_processed()
 
 
+@st.cache_resource(show_spinner=False)
+def _start_warmup():
+    return warmup.start()  # pre-compiles the heavy maths in the background
+
+
+_start_warmup()
+
+
 def is_valid_key(candidate):
     if not candidate:
         return False
     cand = candidate.encode("utf-8")
     return any(hmac.compare_digest(cand, k.encode("utf-8")) for k in PRO_KEYS)
-
-
-def read_uploaded_file(uploaded, orientation):
-    """Read an uploaded .h5ad or .csv file into an AnnData object."""
-    if uploaded.name.lower().endswith(".h5ad"):
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".h5ad") as tmp:
-            tmp.write(uploaded.getvalue())
-            path = tmp.name
-        try:
-            adata = sc.read_h5ad(path)
-        finally:
-            os.remove(path)
-        adata.obs_names_make_unique()
-        adata.var_names_make_unique()
-        return adata
-    df = pd.read_csv(uploaded, index_col=0)
-    return core.csv_to_adata(df, orientation)
 
 
 def send_feedback(category, email, message, screenshot):
@@ -166,15 +159,19 @@ with st.sidebar:
                 st.session_state.de_result = None
                 st.session_state.is_sample = True
                 st.session_state.annotation = None
+                st.session_state.de_history = []
                 st.session_state.load_error = None
             except Exception:
                 st.session_state.load_error = "Could not download the sample data. Please try again in a moment."
 
     st.markdown("**— OR —**")
-    uploaded_file = st.file_uploader("Upload .h5ad or .csv matrix", type=["h5ad", "csv"])
+    uploaded_files = st.file_uploader(
+        "Upload your data (.h5ad, .csv, 10x .h5 or 10x matrix files)",
+        type=["h5ad", "csv", "h5", "mtx", "tsv", "gz"], accept_multiple_files=True, help=cio.HELP_TEXT,
+    )
 
     csv_orientation = "auto"
-    if uploaded_file is not None and uploaded_file.name.lower().endswith(".csv"):
+    if any(f.name.lower().endswith(".csv") for f in uploaded_files):
         _layout = st.radio(
             "CSV layout:",
             ["Auto-detect", "Rows are cells", "Rows are genes"],
@@ -241,24 +238,22 @@ chart_template = "plotly_white" if journal_theme else None
 # ==========================================
 # 5. LOAD AN UPLOADED FILE (only once per file)
 # ==========================================
-if uploaded_file is not None:
-    signature = (uploaded_file.name, uploaded_file.size, csv_orientation)
+if uploaded_files:
+    signature = tuple((f.name, f.size) for f in uploaded_files) + (csv_orientation,)
     if st.session_state.loaded_sig != signature:
         st.session_state.loaded_sig = signature
         with st.spinner("Reading uploaded dataset..."):
             try:
-                st.session_state.adata = read_uploaded_file(uploaded_file, csv_orientation)
-                st.session_state.dataset_name = uploaded_file.name
+                st.session_state.adata = cio.read_files(uploaded_files, csv_orientation)
+                st.session_state.dataset_name = uploaded_files[0].name if len(uploaded_files) == 1 else "10x matrix files"
+                st.session_state.de_history = []
                 st.session_state.prep_info = None
                 st.session_state.de_result = None
                 st.session_state.is_sample = False
                 st.session_state.annotation = None
                 st.session_state.load_error = None
             except Exception as e:
-                st.session_state.load_error = (
-                    f"Could not read this file. Check that it is a valid .h5ad file or a CSV containing "
-                    f"only numbers (plus gene and cell names). Details: {e}"
-                )
+                st.session_state.load_error = f"Could not read the uploaded file(s). Details: {e}"
 
 # ==========================================
 # 6. MAIN WORKSPACE
@@ -346,6 +341,14 @@ if _info:
             st.write("• " + adata.uns["cellscope_note"])
         if st.session_state.annotation and "table" in st.session_state.annotation:
             st.write("• Cell types were suggested from a built-in immune marker panel (see the Cell Types tab). Please check them.")
+        _rows = runlog.timing_rows(_info)
+        if _rows:
+            st.write("• Time taken per step (seconds):")
+            st.dataframe(pd.DataFrame(_rows), hide_index=True, use_container_width=True)
+        _log = runlog.build_run_log(st.session_state.dataset_name, st.session_state.is_sample, adata, _info,
+                                    st.session_state.annotation, st.session_state.de_history, group_col)
+        st.download_button("📥 Download run log (JSON)", data=runlog.to_json(_log),
+                           file_name=f"{clean_slug}_run_log.json", mime="application/json")
 
 st.markdown("---")
 st.caption(f"📸 **Active Camera Export:** `{quality_choice}` — Tap the camera icon at the top-right of any chart to download.")
