@@ -14,7 +14,7 @@ import cellscope_runlog as runlog
 
 def style_figure(fig, ctx, wm_shift=-70, bottom=100):
     """Apply the theme and (for free users) a watermark below the plot."""
-    fig.update_layout(template=ctx.template, margin=dict(b=bottom, r=40), font=dict(family="Arial, Helvetica, sans-serif"))
+    fig.update_layout(template=ctx.template, margin=dict(b=bottom, r=40), font=dict(family="Source Sans Pro, Helvetica, Arial, sans-serif"))
     if not ctx.is_pro:
         fig.add_annotation(
             text=f"Generated with {ctx.app_name}",

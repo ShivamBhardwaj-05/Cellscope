@@ -90,8 +90,12 @@ def render_cell_types(adata, dataset_name, ctx):
     scores = ann["scores"]
     keep = scores.columns[scores.max(axis=0) >= 0.1]
     if len(keep):
+        shown_scores = scores[keep].copy()
+        shown_scores.index = [f"{c}: {n}" for c, n in zip(table["Cluster"], table["Suggested cell type"])]
+        st.caption("Rows are your clusters with their current names. Columns are the built-in marker-panel cell types, "
+                   "so they stay the same when you rename a cluster.")
         fig = px.imshow(
-            scores[keep], text_auto=".2f", aspect="auto", color_continuous_scale="Blues", zmin=0, zmax=1,
+            shown_scores, text_auto=".2f", aspect="auto", color_continuous_scale="Blues", zmin=0, zmax=1,
             labels=dict(color="Score", x="Cell type", y="Cluster"),
             title="How well each cluster matches each cell type", height=max(320, 38 * len(scores) + 200),
         )
