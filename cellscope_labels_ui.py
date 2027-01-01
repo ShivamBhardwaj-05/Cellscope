@@ -91,7 +91,7 @@ def render_cell_types(adata, dataset_name, ctx):
     keep = scores.columns[scores.max(axis=0) >= 0.1]
     if len(keep):
         shown_scores = scores[keep].copy()
-        shown_scores.index = [f"{c}: {n}" for c, n in zip(table["Cluster"], table["Suggested cell type"])]
+        shown_scores.index = [n if f"({c})" in n else f"{c}: {n}" for c, n in zip(table["Cluster"], table["Suggested cell type"])]
         st.caption("Rows are your clusters with their current names. Columns are the built-in marker-panel cell types, "
                    "so they stay the same when you rename a cluster.")
         fig = px.imshow(
@@ -99,7 +99,9 @@ def render_cell_types(adata, dataset_name, ctx):
             labels=dict(color="Score", x="Cell type", y="Cluster"),
             title="How well each cluster matches each cell type", height=max(320, 38 * len(scores) + 200),
         )
-        fig.update_xaxes(tickangle=-35)
+        fig.update_xaxes(tickangle=-45, dtick=1, tickfont=dict(size=10))
+        fig.update_yaxes(dtick=1, tickfont=dict(size=10))
+        fig.update_traces(textfont=dict(size=9))
         fig.update_coloraxes(showscale=False)
         fig = tabs.style_figure(fig, ctx, wm_shift=-125, bottom=160)
         st.plotly_chart(fig, use_container_width=True, config=ctx.config)

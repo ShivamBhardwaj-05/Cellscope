@@ -18,6 +18,7 @@ import cellscope_celltypes as celltypes
 import cellscope_core as core
 import cellscope_io as cio
 import cellscope_labels_ui as labels_ui
+import cellscope_qc_ui as qc_ui
 import cellscope_runlog as runlog
 import cellscope_tabs as tabs_ui
 import cellscope_warmup as warmup
@@ -358,9 +359,10 @@ ctx = SimpleNamespace(
     app_name=APP_NAME, slug=clean_slug,
 )
 
-tab1, tab_types, tab2, tab3, tab4 = st.tabs([
+tab1, tab_types, tab_qc, tab2, tab3, tab4 = st.tabs([
     "🗺️ UMAP Clusters",
     "🏷️ Cell Types",
+    "🧪 QC Report",
     "🧬 Gene Expression",
     "🌋 Differential Expression (Volcano)",
     "📋 Cell Metadata",
@@ -373,6 +375,8 @@ with tab1:
     tabs_ui.render_umap(umap_df, st.session_state.dataset_name, ctx)
 with tab_types:
     labels_ui.render_cell_types(adata, st.session_state.dataset_name, ctx)
+with tab_qc:
+    qc_ui.render_qc(st.session_state.prep_info, ctx)
 with tab2:
     tabs_ui.render_gene(adata, umap_df, ctx)
 with tab3:

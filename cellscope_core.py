@@ -13,6 +13,8 @@ import pandas as pd
 import scanpy as sc
 from scipy import sparse
 
+import cellscope_qc as qcmod
+
 # Genes shown first in the gene search box (only those present in the data).
 IMMUNE_MARKERS = [
     # T cells
@@ -222,6 +224,7 @@ def preprocess(adata, kind, resolution=1.0):
         min_genes = int(min(200, max(10, adata.n_vars // 20)))
         par.update(min_genes_per_cell=min_genes, min_cells_per_gene=3, max_mito_percent=20, target_sum=10000)
         with _timed(info, "Quality control"):
+            qc_table = qcmod.compute_cell_qc(adata)  # measured before any cell is removed
             before = adata.n_obs
             sc.pp.filter_cells(adata, min_genes=min_genes)
             sc.pp.filter_genes(adata, min_cells=3)
@@ -240,6 +243,8 @@ def preprocess(adata, kind, resolution=1.0):
                 info["notes"].append("No mitochondrial (MT-) genes found, so the mito filter was skipped.")
         if adata.n_obs < 30:
             raise ValueError("Fewer than 30 cells passed quality control. Check that this is a cells x genes count table.")
+        info["qc"] = qcmod.mark_kept(qc_table, adata)
+        info["qc_summary"] = qcmod.summarise_qc(info["qc"], par)
         with _timed(info, "Normalisation"):
             sc.pp.normalize_total(adata, target_sum=1e4)
             sc.pp.log1p(adata)
